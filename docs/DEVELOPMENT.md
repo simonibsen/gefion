@@ -99,6 +99,14 @@ Releases are fully automated (issue #30) — no manual bumping or tagging.
   `python-semantic-release`, which parses Conventional Commits since the last
   tag (`fix:` → patch, `feat:` → minor) and pushes a new tag + GitHub Release
   with generated notes. Tag-only: it never commits back to main.
+- **The PR title is the release trigger**: squash merges use the PR title as
+  the commit subject on main (repo setting `squash_merge_commit_title =
+  PR_TITLE`). A subject semantic-release cannot parse is not an error — it
+  merges and releases nothing. The required `Conventional PR title` check
+  (`.github/workflows/pr-title.yml`, logic in `scripts/check_pr_title.sh`)
+  blocks such a PR instead. If a fix ever lands without a release anyway,
+  cut one by hand on that commit's full SHA:
+  `gh release create vX.Y.Z --target <full-sha> --notes "..."`.
 - **Changelog**: the [releases page](https://github.com/simonibsen/gefion/releases)
   (generated from commit messages — another reason commit subjects matter).
 - **While on 0.x**: `major_on_zero = false`, so breaking changes bump minor,

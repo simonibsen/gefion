@@ -1,0 +1,23 @@
+name: PR title
+
+# Squash merges take the PR title as the commit subject on main, and the
+# Release workflow (semantic-release) cuts a version only for Conventional
+# subjects. This check makes a non-Conventional title a visible, blocking
+# failure instead of a merge that silently releases nothing.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-title:
+    name: Conventional PR title
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check PR title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: bash scripts/check_pr_title.sh
