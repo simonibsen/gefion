@@ -1,9 +1,9 @@
 <!--
   Sync Impact Report
-  Version change: 1.8.0 → 1.9.0 (performance feedback loop)
-  Added: Performance Feedback Loop section (Section IV), enforcement layers table, common perf patterns
-  Updated: Trace-Driven Development with /gefion-perf skill reference
-  Templates requiring updates: none
+  Version change: 1.9.0 → 1.10.0 (UI frozen)
+  Added: Section III rule freezing the Streamlit UI (bug fixes only; no UI required for new capabilities)
+  Updated: plan-template Interfaces section, docs/DEVELOPMENT.md definition of done, gefion-learn surfaces framing
+  Templates requiring updates: .specify/templates/plan-template.md (done)
   Follow-up TODOs: none
 -->
 
@@ -53,6 +53,7 @@ All functionality MUST be accessible through the `gefion` CLI before any other i
 - Major CLI commands MUST have corresponding MCP tool definitions to ensure natural language accessibility
 - Claude Code skills (`.claude/commands/`) MUST be prefixed with `gefion-` (e.g., `gefion-services.md`) to namespace them from third-party skills
 - When new MCP tools are added, the `/gefion` operator skill MUST be reviewed and updated to include the new capabilities in its workflow guidance and tool routing
+- The Streamlit UI is **frozen**: no new views or UI features; bug fixes to existing views only. New capabilities are complete on CLI + MCP and MUST NOT be held for a UI. Every UI view is a third copy of an operation that already exists on CLI and MCP, and none of the scheduled production jobs depend on the UI. Lifting the freeze is a constitution amendment.
 
 ### IV. Observability
 
@@ -201,4 +202,4 @@ This constitution supersedes all ad-hoc practices. Amendments require:
 
 All code changes MUST comply with these principles. Complexity that violates a principle MUST be explicitly justified and documented.
 
-**Version**: 1.9.0 | **Ratified**: 2026-02-28 | **Last Amended**: 2026-03-28
+**Version**: 1.10.0 | **Ratified**: 2026-02-28 | **Last Amended**: 2026-12-06

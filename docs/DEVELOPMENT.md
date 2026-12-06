@@ -260,8 +260,13 @@ prose, where a concept is actually hard to grasp.
 
 ### Adding a capability across all surfaces (definition of done)
 
-A user-facing capability is not done until it exists on **CLI, MCP, and UI** and is
-documented. Typical order: schema (if needed) → service module → CLI → MCP → UI → docs.
+A user-facing capability is not done until it exists on **CLI and MCP** and is
+documented. Typical order: schema (if needed) → service module → CLI → MCP → docs.
+
+The Streamlit UI is **frozen** (constitution III): no new views or UI features, bug
+fixes to existing views only. Every UI view is a third copy of an operation already on
+CLI and MCP, and none of the scheduled production jobs use the UI, so a new capability
+is complete without one.
 
 **CLI command** — register a sub-app once, then add commands:
 ```python
@@ -287,7 +292,7 @@ Add `--db-url` to any DB-touching command so tests can target the test DB.
 2. `elif name == "foo_bar": result = await _foo_bar(arguments)` in `call_tool()`
 3. handler: `async def _foo_bar(args): return await _execute_with_health_check(['postgres'], lambda: GefionExecutor().run("foo", "bar", ...))`
 
-**UI view** (`src/gefion/ui/views/`) — `def render_foo():`; register in `src/gefion/ui/app.py`
+**UI view** (frozen — reference for fixing existing views, not for adding new ones) (`src/gefion/ui/views/`) — `def render_foo():`; register in `src/gefion/ui/app.py`
 `PAGES` list + the dispatch `elif current_page == "Foo": ... render_foo()`. Add the view
 filename to `expected_views` in `tests/test_ui_components.py`.
 
