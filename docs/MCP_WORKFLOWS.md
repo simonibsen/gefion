@@ -28,7 +28,7 @@ Use local computation for faster processing.
 
 **What happens:**
 - Fetches latest OHLCV data from AlphaVantage
-- Time-aware: before 4pm ET gets yesterday's data, after 4pm ET includes today
+- Time-aware: before 8pm ET (end of after-hours trading) gets the previous trading day's data; from 8pm ET on a weekday it includes today
 - Computes technical indicators (RSI, MACD, Bollinger Bands, etc.)
 - Computes cross-sectional features (market-relative percentile ranks, z-scores)
 
@@ -472,8 +472,8 @@ These are sector momentum leaders with room to run.
 **Cron job (outside MCP):**
 ```bash
 #!/bin/bash
-# Daily at 5pm ET (after market close)
-0 17 * * 1-5 /path/to/daily_update.sh
+# Daily at 9pm ET (after the 8pm end of after-hours trading)
+0 21 * * 1-5 /path/to/daily_update.sh
 ```
 
 **daily_update.sh:**
@@ -532,7 +532,7 @@ show me its full profile: predictions, features, recent price action.
 
 ### Data Management
 
-1. **Update frequency:** Daily after market close (5-6pm ET)
+1. **Update frequency:** Daily after trading for the date ends (8pm ET), or early the next morning
 2. **Feature computation:** Use `--local` for speed (no API rate limits)
 3. **Time-awareness:** System automatically prevents partial intraday data
 
