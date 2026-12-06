@@ -101,8 +101,9 @@ directories captured above]
   fill each; write "N/A + why" only when genuinely inapplicable.
 -->
 
-- **Three interfaces (FR-042 / Constitution III)**: how each user-facing operation is
-  reachable via CLI, MCP, and UI — reference or include a parity matrix
+- **Interfaces (Constitution III)**: how each user-facing operation is reachable via
+  CLI and MCP — reference or include a parity matrix. The Streamlit UI is frozen
+  (bug fixes only): do not plan new UI views
 - **Documentation**: which of README / docs/USER_GUIDE / docs/MCP_WORKFLOWS / concept docs /
   DATA_DICTIONARY (regen after schema changes) / operator skill this feature updates
 - **Learning materials**: what changes in `.claude/commands/gefion-learn.md` (new module,

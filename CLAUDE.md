@@ -95,6 +95,11 @@ Before exiting plan mode, verify:
 
 ## Other Guidelines
 
+### UI frozen
+- The Streamlit UI (`src/gefion/ui/`) is frozen per constitution III: no new views or UI
+  features, bug fixes only. New capabilities are complete on CLI + MCP. (The TDD example
+  above still applies to fixing an existing view.)
+
 ### Documentation (definition of done)
 - A user-facing change (new/renamed command, MCP tool, or workflow change)
   is not done until README/docs/USER_GUIDE reflect it — and, if the learning
