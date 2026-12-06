@@ -73,63 +73,53 @@ def _today_date() -> date:
     return date.today()
 
 
-def _expected_market_date(include_today: bool = False) -> date:
-    """Return the most recent likely market day with complete data (weekend-aware).
+# Hour (ET, 24h clock) at which trading for a date ends. US equities trade
+# overnight, premarket, regular and after-hours sessions; after-hours ends at
+# 8pm ET. A daily bar is only final once that date's trading has ended, and
+# price ingest never replaces a stored bar (ON CONFLICT DO NOTHING), so a bar
+# taken earlier would stay partial for good.
+SESSION_END_HOUR_ET = 20
+
+
+def _previous_weekday(d: date) -> date:
+    d = d - timedelta(days=1)
+    while d.weekday() >= 5:
+        d = d - timedelta(days=1)
+    return d
+
+
+def _expected_market_date(include_today: bool = False,
+                          now: Optional[datetime] = None) -> date:
+    """Return the most recent trading date whose daily bar is final (weekend-aware).
 
     Args:
-        include_today: If True, considers today's data available (useful after market close).
-                      If False (default), only expects data through yesterday.
+        include_today: If True, treat today's bar as available regardless of
+            the time (weekend days map back to Friday).
+        now: The moment to evaluate, timezone-aware. Defaults to the current
+            time. Converted to US/Eastern before comparing.
 
-    Market close is 4pm ET (9pm UTC). By default, we conservatively use yesterday
-    to avoid false positives before market data is published.
+    Today's bar counts only on a weekday at or after SESSION_END_HOUR_ET;
+    otherwise the previous weekday is returned. Holidays are not modelled.
     """
-    from datetime import datetime
     from zoneinfo import ZoneInfo
 
-    today = date.today()
-
-    # If include_today is explicitly requested, use today
     if include_today:
-        # Weekend adjustment for today
-        if today.weekday() == 5:  # Saturday -> Friday
-            return today - timedelta(days=1)
-        if today.weekday() == 6:  # Sunday -> Friday
-            return today - timedelta(days=2)
+        today = date.today()
+        if today.weekday() >= 5:
+            return today - timedelta(days=today.weekday() - 4)
         return today
 
-    # Auto-detect based on current time in ET
-    # After 4pm ET (market close): today's data is available
-    # After midnight ET but before 9:30am: yesterday's data is available (market closed hours ago)
-    try:
-        et_tz = ZoneInfo('America/New_York')
-        now_et = datetime.now(et_tz)
-        today_et = now_et.date()
-        market_close_hour = 16  # 4pm ET
+    et_tz = ZoneInfo("America/New_York")
+    if now is None:
+        now = datetime.now(et_tz)
+    elif now.tzinfo is None:
+        raise ValueError("now must be timezone-aware to place it in a trading session")
+    now_et = now.astimezone(et_tz)
+    today_et = now_et.date()
 
-        if now_et.hour >= market_close_hour and today_et.weekday() < 5:
-            # After market close on a weekday — today's data is available
-            return today_et
-        elif now_et.hour < 10 and today_et.weekday() < 5:
-            # After midnight, before market open — yesterday's data is available
-            yesterday_et = today_et - timedelta(days=1)
-            # Weekend adjustment
-            if yesterday_et.weekday() == 5:
-                return yesterday_et - timedelta(days=1)
-            if yesterday_et.weekday() == 6:
-                return yesterday_et - timedelta(days=2)
-            return yesterday_et
-    except Exception:
-        # If timezone check fails, fall through to conservative default
-        pass
-
-    # Default: use yesterday as most recent complete trading day
-    yesterday = today - timedelta(days=1)
-    # Weekend adjustment for yesterday
-    if yesterday.weekday() == 5:  # Saturday -> Friday
-        return yesterday - timedelta(days=1)
-    if yesterday.weekday() == 6:  # Sunday -> Friday
-        return yesterday - timedelta(days=2)
-    return yesterday
+    if today_et.weekday() < 5 and now_et.hour >= SESSION_END_HOUR_ET:
+        return today_et
+    return _previous_weekday(today_et)
 
 
 def _parse_listing_csv(csv_text: str) -> List[Mapping[str, str]]:
