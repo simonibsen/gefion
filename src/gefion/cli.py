@@ -4621,53 +4621,13 @@ def _db_health_impl(db_url, migrations_dir, json_output):
                 # price bar, on a reference symbol (indexed point lookups,
                 # not a hypertable scan).
                 try:
-                    cur.execute(
-                        """SELECT o.data_id, max(o.date) FROM stock_ohlcv o
-                           WHERE o.date = (SELECT max(date) FROM stock_ohlcv)
-                           GROUP BY o.data_id ORDER BY o.data_id LIMIT 1""")
-                    ref = cur.fetchone()
-                    if ref is None:
+                    from gefion.ops_check import measure_feature_freshness
+                    fresh = measure_feature_freshness(conn)
+                    if fresh is None:
                         health["feature_freshness"] = {"error": "no price bars"}
                     else:
-                        ref_id, bars_latest = ref
-                        cur.execute(
-                            """SELECT fd.id, fd.name FROM feature_definitions fd
-                               WHERE fd.active AND fd.entity_table = 'stocks'
-                                 AND NOT EXISTS (
-                                     SELECT 1 FROM feature_functions ff
-                                     WHERE ff.name = fd.function_name
-                                       AND ff.scope <> 'stock')""")
-                        defs = cur.fetchall()
-                        stalest_name, stalest_date = None, None
-                        for fid, fname in defs:
-                            cur.execute(
-                                "SELECT max(date) FROM computed_features "
-                                "WHERE feature_id = %s AND data_id = %s",
-                                (fid, ref_id))
-                            row = cur.fetchone()
-                            latest = row[0] if row else None
-                            if latest is None:
-                                continue  # never computed for ref: not staleness
-                            if stalest_date is None or latest < stalest_date:
-                                stalest_name, stalest_date = fname, latest
-                        sessions_behind = 0
-                        if stalest_date is not None:
-                            cur.execute(
-                                "SELECT count(DISTINCT date) FROM stock_ohlcv "
-                                "WHERE data_id = %s AND date > %s",
-                                (ref_id, stalest_date))
-                            sessions_behind = cur.fetchone()[0]
-                        cur.execute("SELECT symbol FROM stocks WHERE id = %s",
-                                    (ref_id,))
-                        ref_symbol = cur.fetchone()[0]
-                        health["feature_freshness"] = {
-                            "reference_symbol": ref_symbol,
-                            "bars_latest": str(bars_latest),
-                            "stalest_feature": stalest_name,
-                            "stalest_date": (str(stalest_date)
-                                             if stalest_date else None),
-                            "sessions_behind": sessions_behind,
-                        }
+                        health["feature_freshness"] = fresh
+                        sessions_behind = fresh["sessions_behind"]
                         # 1 session behind is normal intraday (last night's
                         # bars compute next chain); >1 means the pipeline
                         # stalled — the alarm the 2026-07 incident lacked.
@@ -4675,8 +4635,9 @@ def _db_health_impl(db_url, migrations_dir, json_output):
                             warnings.append(
                                 f"feature store lags price bars by "
                                 f"{sessions_behind} sessions (stalest: "
-                                f"{stalest_name} at {stalest_date} vs bars "
-                                f"{bars_latest}) — run `gefion feat-compute "
+                                f"{fresh['stalest_feature']} at "
+                                f"{fresh['stalest_date']} vs bars "
+                                f"{fresh['bars_latest']}) — run `gefion feat-compute "
                                 f"--all-features --incremental`")
                 except Exception:
                     health["feature_freshness"] = {"error": "unavailable"}
@@ -4973,6 +4934,40 @@ def span_check(
                 json_output=json_output,
             )
         _span_check_impl(backend, tempo_url, service_name, limit, trace_id, show_spans, json_output)
+
+
+@app.command("ops-check")
+def ops_check(
+    backup_dir: Optional[Path] = typer.Option(
+        None, "--backup-dir", help="Root of the timestamped backups to check"),
+    model_name: Optional[str] = typer.Option(
+        None, "--model-name", help="Model whose nightly predictions to check"),
+    exit_zero: bool = typer.Option(
+        False, "--exit-zero", help="Report problems without a failing exit code"),
+    db_url: Optional[str] = typer.Option(None, "--db-url", help="Database URL"),
+    json_output: Optional[bool] = typer.Option(None, "--json", help="Output result as JSON"),
+) -> None:
+    """
+    Check that scheduled jobs are producing output; exit 1 if not.
+
+    Checks for current prices, features and predictions, a recent readable
+    backup, and database sessions stuck on a lock. Run it after the nightly
+    chain finishes: part-way through, features legitimately trail prices.
+    """
+    from gefion.ops_check import run_ops_checks
+    from gefion.output import get_output
+
+    with create_span("cli.ops-check"):
+        report = run_ops_checks(_db_url(db_url), backup_dir, model_name)
+        out = get_output(json_output)
+        if out.json_mode:
+            out.json(report)
+        else:
+            for c in report["checks"]:
+                typer.echo(f"{c['status'].upper():8} {c['name']}: "
+                           + " ".join(c["message"].split()))
+    if not report["ok"] and not exit_zero:
+        raise typer.Exit(code=1)
 
 
 @app.command("health")

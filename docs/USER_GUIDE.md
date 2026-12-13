@@ -990,11 +990,34 @@ Define, compute, and inspect market/sector/asset regimes for conditional evaluat
 - `gefion regime delete <name> [--confirm] [--force]` — delete a definition and its labels. Dry-run by default: reports label rows, discovery provenance, and stored experiment results referencing the name (soft references are reported, never mutated). Machine-origin (discovery-admitted) regimes require `--force`; the candidate ledger is never touched either way — removing the artifact must not remove the search accounting.
 - `gefion regime export <dir>` / `gefion regime import <dir>` — JSON backup/restore of definitions.
 
+### Are the scheduled jobs working?
+
+```bash
+gefion ops-check --backup-dir ~/backups/gefion --model-name prod_model
+```
+
+Exits 1 if any check fails, so cron can alert on it. It looks at what the jobs
+produced, not whether they started: a hung job looks just like a running one.
+
+| Check | Fails when |
+|-------|------------|
+| prices | the newest bar is two or more weekdays behind (one could be a holiday), or the newest date covers under 80% of the usual number of stocks |
+| features | any active stock feature trails the newest price bar |
+| predictions | the named model's predictions trail the newest price bar |
+| stuck_sessions | a database session has waited on a lock, or sat idle in a transaction, for 30 minutes |
+| backups | the newest backup is over 8 days old, unreadable, or was followed by one that never completed |
+
+- A check that cannot get an answer reports `unknown`, which also fails.
+- Predictions and backups are `skipped`, and say so, unless you pass
+  `--model-name` and `--backup-dir`.
+- Run it after the nightly chain. Part-way through, features trail prices.
+- `--exit-zero` reports problems without a failing exit code.
+
 ### Backups
 - Market-level function bodies (spec 011) live IN THE DATABASE (`feature_functions`, scope `market`) and run through the same sandbox as per-stock functions. Change a formula without a deploy: edit the row's `function_body`, then `gefion macro derive --series <name> --full` (deliberate recompute — replaces stored values). Repo code only *seeds* missing bodies; `gefion macro derive --reseed <name>` is the single explicit path that overwrites a DB body from the seed. Disabled functions are skipped-and-reported; a failing body writes nothing (exit code 2 on partial failure).
 - `gefion backup -o <root> --timestamped --whole-db` — the safety backbone: ONE `pg_dump` of the entire database (compressed custom format; restore with `pg_restore`). Drift-proof by construction — tables added by future specs are included automatically. Refuses filtering flags honestly.
 - `gefion backup -o <dir> [--data-types …] [--incremental] [--dry-run]` — selective parquet export with manifest; `gefion restore -i <dir>` restores. Types include `irreplaceable` (declarations, verdicts, audit ledgers) and `regimes`; a drift test enforces every real table is covered or consciously exempted.
-- `gefion backup -o <root> --timestamped [--keep-recent-days 14] [--keep-monthly 3] [--no-prune]` — cron-friendly mode: writes `<root>/<UTC stamp>/` and applies tiered retention to the root after success (keep everything for 14 days; newest-per-month for 3 months; newest-per-year forever; the newest backup is always immune; unreadable directories are never pruned, only reported). A failed backup never triggers deletion. Defaults are sparse because the bulky types are reproducible — use `--data-types irreplaceable` (declarations, verdicts, and audit ledgers, including the regime/discovery/SPA tables) for the data that can never be recreated; it is tiny and worth a denser cadence.
+- `gefion backup -o <root> --timestamped [--keep-recent-days 14] [--keep-monthly 3] [--no-prune]` — cron-friendly mode: writes `<root>/<UTC stamp>/` and applies tiered retention to the root after success (keep everything for 14 days; newest-per-month for 3 months; newest-per-year forever; the two newest backups are always immune; unreadable directories are never pruned, only reported). A failed backup never triggers deletion. Defaults are sparse because the bulky types are reproducible — use `--data-types irreplaceable` (declarations, verdicts, and audit ledgers, including the regime/discovery/SPA tables) for the data that can never be recreated; it is tiny and worth a denser cadence.
 - `gefion regime interaction --signal <feat> --by <feat> [--horizon-days N]` — continuous-interaction test (does a signal's edge scale with a conditioning variable?).
 - `gefion experiment run --id N --by-regime <name>` — conditional holdout verdicts: a p-value per regime bucket, all entered into one flat Benjamini-Hochberg family (fail-closed on low-power buckets). Supported by the holdout-capable experiment types (`feature_engineering`, `hyperparameter`, `model_comparison`, `label_engineering` — one observation per holdout trading day); the cross-validation-only types (`feature_selection`, `pipeline`) and `strategy_params` report "conditional evaluation unavailable" honestly (for strategies, use `backtest run --by-regime`).
 - `gefion chart regime <name> --symbol <SYM> [--start-date D] [--end-date D]` — chart a symbol's price with regime-episode bands overlaid.

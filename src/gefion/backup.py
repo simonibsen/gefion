@@ -851,15 +851,17 @@ def select_survivors(
 
     Survivors are the union of: everything within `keep_recent_days`; the
     newest backup of each calendar month within `keep_monthly` months; the
-    newest backup of each calendar year (forever); and the newest backup
-    overall (always immune). Returns (keep, prune), each [(created, key)].
+    newest backup of each calendar year (forever); and the two newest overall
+    (always immune). Two, because the first success after a run of failures
+    would otherwise prune every older good backup and leave a single one.
+    Returns (keep, prune), each [(created, key)].
     """
     if now is None:
         now = datetime.now()
     if not backups:
         return [], []
     ordered = sorted(backups)
-    survivors = {ordered[-1][1]}                    # newest: always immune
+    survivors = {key for _, key in ordered[-2:]}    # two newest: always immune
     recent_floor = now - timedelta(days=keep_recent_days)
     monthly_floor = now - timedelta(days=31 * keep_monthly)
     newest_per_month: Dict[Tuple[int, int], Tuple[datetime, str]] = {}
@@ -943,13 +945,34 @@ BACKUP_EXEMPT_TABLES = {
 }
 
 
+def check_dump_readable(dump_path: Path) -> None:
+    """Raise RuntimeError unless pg_restore can read the dump's contents list.
+
+    Catches an empty or non-archive file. It does not read the table data, so
+    it is not proof of a full restore.
+    """
+    import subprocess
+
+    if dump_path.stat().st_size == 0:
+        raise RuntimeError(f"{dump_path} is empty")
+    if shutil.which("pg_restore") is None:
+        raise RuntimeError("pg_restore not found on PATH — cannot verify the dump")
+    proc = subprocess.run(["pg_restore", "--list", str(dump_path)],
+                          capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"pg_restore cannot read {dump_path}: "
+                           f"{proc.stderr.strip()[:500]}")
+
+
 def dump_whole_db(db_url: str, output_dir: str) -> Dict[str, Any]:
     """One pg_dump of the ENTIRE database (custom format, compressed).
 
     The safety backbone: includes every table — including ones that did not
     exist when any curated list was written — by construction. Parquet data
     types remain for selective export/restore. Fails honestly if pg_dump is
-    missing or exits non-zero.
+    missing, exits non-zero, or leaves a dump pg_restore cannot read. The
+    manifest is written only after that check, so a manifest means a usable
+    backup — retention and ops-check both rely on it.
     """
     import subprocess
 
@@ -969,6 +992,7 @@ def dump_whole_db(db_url: str, output_dir: str) -> Dict[str, Any]:
             raise RuntimeError(
                 f"pg_dump failed (exit {proc.returncode}): "
                 f"{proc.stderr.strip()[:500]}")
+        check_dump_readable(dump_path)
         size = dump_path.stat().st_size
         manifest = {
             "mode": "whole_db",
