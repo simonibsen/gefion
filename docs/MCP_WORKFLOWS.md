@@ -1208,6 +1208,14 @@ a conviction.
 - db-health / `health_check` gain a `data_quality` section automatically
   (per-metric unresolved counts by verdict).
 
+## Scheduled-job output
+
+- `ops_check` — are the scheduled jobs producing output? Checks prices,
+  features, stuck database sessions and, when given `model_name` and
+  `backup_dir`, predictions and backups. Read-only. Treat `unknown` as a
+  problem, not a pass. It reads the database this server is configured for, so
+  a development server says nothing about production.
+
 ## Tool reference (remaining tools)
 
 One-liners for every tool not covered by a workflow section above. The

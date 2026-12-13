@@ -183,13 +183,34 @@ universe filters and sector-scoped work. Two guards now exist:
    # curated list knows about; compressed custom format; restore = pg_restore)
    10 4 * * 0  backup -o ~/backups/gefion --timestamped --whole-db --json
    ```
-4. **Backup design** (owner decisions, 2026-07-11): the safety backbone is a
+5. **Detecting a stall**: cron reports that a job started, never that it
+   finished, so a hung chain is silent. Two guards:
+   - Wrap every job in `timeout`, so a hang ends and frees its locks. Set the
+     limit well above the job's normal duration and below the gap to its next run:
+     ```cron
+     30 2 * * *  timeout --kill-after=5m 12h bash -lc "…nightly chain…"
+     10 4 * * 0  timeout --kill-after=5m 6h bash -lc "…backup…"
+     ```
+   - Run `ops-check` daily, after the chain and the weekly backup have finished.
+     It exits 1 when output is missing:
+     ```cron
+     0 8 * * *  timeout 15m bash -lc "cd ~/src/gefion && set -a && . ./.env && set +a && .venv/bin/python -m gefion.cli ops-check --backup-dir ~/backups/gefion --model-name prod_model --json >> ~/cron-logs/ops-check.log 2>&1 || <send an alert>"
+     ```
+   A check on this host cannot report that the host itself is down. That needs
+   something outside it to notice when the daily check stops reporting in.
+
+   `log_lock_waits` is on in `docker-compose.yml`. An existing container picks it
+   up when it is recreated, or immediately with
+   `ALTER SYSTEM SET log_lock_waits = on; SELECT pg_reload_conf();`.
+6. **Backup design** (owner decisions, 2026-07-11): the safety backbone is a
    **whole-database `pg_dump`** (`--whole-db`) — curated table lists cannot rot
    because nothing is listed; a new spec's tables are included the day they
    exist. Retention is sparse and tiered (`--timestamped` root mode): everything
    kept 14 days, newest-per-month for 3 months, newest-per-year forever; the
-   newest always immune; unreadable directories never pruned; a failed backup
-   never deletes anything. Sparse is safe because the bulk is reproducible
+   two newest always immune (so the first success after a run of failures cannot
+   prune the last good backup before it); unreadable directories never pruned; a
+   failed backup never deletes anything. A whole-DB backup gets its manifest
+   only after `pg_restore --list` can read the dump. Sparse is safe because the bulk is reproducible
    (prices re-ingest, features recompute). The parquet data types (incl.
    `irreplaceable` and `regimes`) remain for **selective** export/restore, and
    `tests/test_backup_retention.py` fails if any real table is missing from

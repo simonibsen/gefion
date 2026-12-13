@@ -2747,6 +2747,23 @@ async def list_tools() -> List[Tool]:
             inputSchema={"type": "object", "properties": {}},
         ),
         Tool(
+            name="ops_check",
+            description=(
+                "Check that scheduled jobs are producing output: current prices, "
+                "features and predictions, a recent readable backup, and no "
+                "database sessions stuck on a lock. Read-only. 'ok': false means "
+                "at least one check failed or could not be determined. Reads the "
+                "database this server is configured for."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "backup_dir": {"type": "string", "description": "Root of the timestamped backups; omitted = backup check skipped"},
+                    "model_name": {"type": "string", "description": "Model whose nightly predictions to check; omitted = skipped"},
+                },
+            },
+        ),
+        Tool(
             name="quality_backfill",
             description=(
                 "Validate already-stored history against the catalog and record "
@@ -3085,6 +3102,8 @@ async def call_tool(name: str, arguments: Any) -> List[TextContent]:
             result = await _quality_findings(arguments)
         elif name == "quality_catalog":
             result = await _quality_catalog(arguments)
+        elif name == "ops_check":
+            result = await _ops_check(arguments)
         elif name == "quality_backfill":
             result = await _quality_backfill(arguments)
         elif name == "quality_normalize_taxonomy":
@@ -6327,6 +6346,19 @@ async def _quality_catalog(args: Dict[str, Any]) -> Dict[str, Any]:
     async def _run():
         return await GefionExecutor().run("quality", "catalog")
     return await _execute_with_health_check(['postgres'], _run)
+
+
+async def _ops_check(args: Dict[str, Any]) -> Dict[str, Any]:
+    """Check scheduled jobs are producing output (read-only).
+
+    No service pre-check: an unreachable database is one of the findings.
+    """
+    cmd = ["ops-check", "--exit-zero"]
+    if args.get("backup_dir"):
+        cmd.extend(["--backup-dir", str(args["backup_dir"])])
+    if args.get("model_name"):
+        cmd.extend(["--model-name", str(args["model_name"])])
+    return await GefionExecutor().run(*cmd)
 
 
 async def _quality_backfill(args: Dict[str, Any]) -> Dict[str, Any]:
