@@ -308,6 +308,7 @@ signals conditionally against it. See [docs/REGIMES.md](docs/REGIMES.md).
 | `gefion db-cleanup` | Remove orphaned data from database tables |
 | `gefion health` | Check infrastructure health |
 | `gefion db-health` | Database health report (dimension coverage + entity-integrity orphan scan) |
+| `gefion ops-check` | Check that scheduled jobs are producing output (exit 1 if not) |
 | `gefion db-migrate` | Run database migrations |
 | `gefion mcp-setup` | Configure the MCP server for use with AI assistants |
 | `gefion span-check` | Check recent traces for slow operations |
