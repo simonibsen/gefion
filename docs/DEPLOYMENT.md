@@ -191,10 +191,11 @@ universe filters and sector-scoped work. Two guards now exist:
      30 2 * * *  timeout --kill-after=5m 12h bash -lc "…nightly chain…"
      10 4 * * 0  timeout --kill-after=5m 6h bash -lc "…backup…"
      ```
-   - Run `ops-check` daily, after the chain and the weekly backup have finished.
-     It exits 1 when output is missing:
+   - Run `ops-check` daily, hours after the chain and the weekly backup normally
+     finish: after a trading day the chain runs for hours, and checking part-way
+     through is a false alarm. It exits 1 when output is missing:
      ```cron
-     0 8 * * *  timeout 15m bash -lc "cd ~/src/gefion && set -a && . ./.env && set +a && .venv/bin/python -m gefion.cli ops-check --backup-dir ~/backups/gefion --model-name prod_model --json >> ~/cron-logs/ops-check.log 2>&1 || <send an alert>"
+     0 10 * * *  timeout 15m bash -lc "cd ~/src/gefion && set -a && . ./.env && set +a && .venv/bin/python -m gefion.cli ops-check --backup-dir ~/backups/gefion --model-name prod_model --json >> ~/cron-logs/ops-check.log 2>&1 || <send an alert>"
      ```
    A check on this host cannot report that the host itself is down. That needs
    something outside it to notice when the daily check stops reporting in.
