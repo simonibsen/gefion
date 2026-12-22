@@ -123,3 +123,14 @@ def test_current_features_no_warning(world):
     assert fresh["sessions_behind"] == 0
     warnings = payload.get("warnings") or health.get("warnings") or []
     assert not [w for w in warnings if "lags price bars" in w]
+
+
+def test_no_recent_feature_values_raises_warning(world):
+    """Nothing computed lately is the worst staleness, not zero sessions."""
+    conn, sid = world
+    conn.execute("DELETE FROM computed_features WHERE data_id = %s", (sid,))
+    payload = _db_health()
+    health = payload.get("health", payload)
+    assert health["feature_freshness"]["sessions_behind"] is None
+    warnings = payload.get("warnings") or health.get("warnings") or []
+    assert any("no recent feature values" in w for w in warnings), warnings

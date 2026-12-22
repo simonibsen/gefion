@@ -23,6 +23,11 @@ from gefion.backup import check_dump_readable, verify_backup
 from gefion.observability import create_span, set_attributes
 
 PRICE_LOOKBACK_DAYS = 45
+# Compression holds exclusive locks on old chunks while it works through them.
+# Keep this well inside the policy's compress_after (set by db-tune), so the
+# check reads only chunks that compression leaves alone. The window counts back
+# from the newest bar, which can trail today by days.
+FEATURE_LOOKBACK_DAYS = 21
 # The expected-date rule does not model holidays, so one missing weekday is
 # indistinguishable from a market holiday; two in a row is not.
 MAX_PRICE_WEEKDAYS_BEHIND = 1
@@ -96,18 +101,25 @@ def measure_feature_freshness(conn: psycopg.Connection) -> Optional[Dict[str, An
     """Stalest active stock feature vs the newest bar, on a reference symbol.
 
     Stalest rather than freshest: one feature staying current must not hide
-    the rest standing still. A single reference symbol keeps this to indexed
-    point lookups instead of a hypertable scan. Returns None if no bars exist.
+    the rest standing still. A single reference symbol and a bounded window
+    keep this to an indexed lookup on recent chunks.
+
+    A feature with no value in the window is either never computed for the
+    reference symbol or stopped long ago. Those cannot be told apart here, so
+    they are listed in ``no_recent_values``. If that is every feature,
+    ``stalest_date`` and ``sessions_behind`` are None. Returns None if no bars
+    exist.
     """
     with conn.cursor() as cur:
-        cur.execute(
-            """SELECT o.data_id, max(o.date) FROM stock_ohlcv o
-               WHERE o.date = (SELECT max(date) FROM stock_ohlcv)
-               GROUP BY o.data_id ORDER BY o.data_id LIMIT 1""")
-        ref = cur.fetchone()
-        if ref is None:
+        cur.execute("SELECT max(date) FROM stock_ohlcv")
+        bars_latest = cur.fetchone()[0]
+        if bars_latest is None:
             return None
-        ref_id, bars_latest = ref
+        # A separate query: with the date inline as a subquery, the planner
+        # cannot exclude chunks and scans the whole price history.
+        cur.execute("SELECT min(data_id) FROM stock_ohlcv WHERE date = %s",
+                    (bars_latest,))
+        ref_id = cur.fetchone()[0]
         cur.execute(
             """SELECT fd.id, fd.name FROM feature_definitions fd
                WHERE fd.active AND fd.entity_table = 'stocks'
@@ -115,19 +127,19 @@ def measure_feature_freshness(conn: psycopg.Connection) -> Optional[Dict[str, An
                      SELECT 1 FROM feature_functions ff
                      WHERE ff.name = fd.function_name
                        AND ff.scope <> 'stock')""")
-        stalest_name, stalest_date = None, None
-        for fid, fname in cur.fetchall():
-            cur.execute(
-                "SELECT max(date) FROM computed_features "
-                "WHERE feature_id = %s AND data_id = %s", (fid, ref_id))
-            row = cur.fetchone()
-            latest = row[0] if row else None
-            if latest is None:
-                continue  # never computed for ref: not staleness
-            if stalest_date is None or latest < stalest_date:
-                stalest_name, stalest_date = fname, latest
-        sessions_behind = 0
-        if stalest_date is not None:
+        names = dict(cur.fetchall())
+        cur.execute(
+            """SELECT feature_id, max(date) FROM computed_features
+               WHERE data_id = %s AND feature_id = ANY(%s) AND date > %s
+               GROUP BY feature_id""",
+            (ref_id, list(names),
+             bars_latest - timedelta(days=FEATURE_LOOKBACK_DAYS)))
+        latest = dict(cur.fetchall())
+        no_recent = sorted(n for fid, n in names.items() if fid not in latest)
+        stalest_name, stalest_date, sessions_behind = None, None, None
+        if latest:
+            stalest_id = min(latest, key=lambda fid: latest[fid])
+            stalest_name, stalest_date = names[stalest_id], latest[stalest_id]
             cur.execute(
                 "SELECT count(DISTINCT date) FROM stock_ohlcv "
                 "WHERE data_id = %s AND date > %s", (ref_id, stalest_date))
@@ -139,6 +151,7 @@ def measure_feature_freshness(conn: psycopg.Connection) -> Optional[Dict[str, An
             "stalest_feature": stalest_name,
             "stalest_date": str(stalest_date) if stalest_date else None,
             "sessions_behind": sessions_behind,
+            "no_recent_values": no_recent,
         }
 
 
@@ -150,16 +163,19 @@ def check_features(conn: psycopg.Connection) -> CheckResult:
     if fresh["stalest_date"] is None:
         return CheckResult(
             "features", "unknown",
-            f"no computed features for reference symbol {fresh['reference_symbol']}",
-            fresh)
+            f"no features in the last {FEATURE_LOOKBACK_DAYS} days for "
+            f"reference symbol {fresh['reference_symbol']}", fresh)
     behind = fresh["sessions_behind"]
+    missing = fresh["no_recent_values"]
+    note = (f"; not checked, no recent values for {fresh['reference_symbol']}: "
+            f"{', '.join(missing)}" if missing else "")
     if behind:
         return CheckResult(
             "features", "fail",
             f"features are {behind} session(s) behind prices (stalest: "
-            f"{fresh['stalest_feature']} at {fresh['stalest_date']})", fresh)
+            f"{fresh['stalest_feature']} at {fresh['stalest_date']}){note}", fresh)
     return CheckResult(
-        "features", "ok", f"features through {fresh['stalest_date']}", fresh)
+        "features", "ok", f"features through {fresh['stalest_date']}{note}", fresh)
 
 
 def check_predictions(conn: psycopg.Connection,

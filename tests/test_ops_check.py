@@ -211,11 +211,11 @@ def test_partial_ingest_fails_even_though_the_newest_date_looks_fresh(world):
     assert r.status == "fail" and "4 of" in r.message
 
 
-def _seed_feature(c, data_id, days):
+def _seed_feature(c, data_id, days, name="qops_f"):
     fid = c.execute(
         "INSERT INTO feature_definitions (name,function_name,entity_table,"
-        "source_table,source_column,active) VALUES ('qops_f','qops_fn','stocks',"
-        "'stock_ohlcv','close',TRUE) RETURNING id").fetchone()[0]
+        "source_table,source_column,active) VALUES (%s,'qops_fn','stocks',"
+        "'stock_ohlcv','close',TRUE) RETURNING id", (name,)).fetchone()[0]
     with c.cursor() as cur:
         cur.executemany("INSERT INTO computed_features (data_id,date,feature_id,"
                         "value) VALUES (%s,%s,%s,1)",
@@ -231,6 +231,40 @@ def test_features_current_and_behind(world):
               (ids[0], days[-1]))
     r = check_features(c)
     assert r.status == "fail" and "qops_f" in r.message
+
+
+def test_feature_without_recent_values_is_named(world):
+    """The check cannot judge it, so it must say so rather than skip it."""
+    from gefion.ops_check import check_features
+    c, ids, days = world
+    _seed_feature(c, ids[0], days)
+    _seed_feature(c, ids[0], [days[0] - dt.timedelta(days=200)], name="qops_old")
+    r = check_features(c)
+    assert r.status == "ok"
+    assert "qops_old" in r.details["no_recent_values"]
+    assert "qops_f" not in r.details["no_recent_values"]
+    assert "qops_old" in r.message
+
+
+def test_features_check_ignores_locks_on_old_chunks(world):
+    """Compression locks old chunks for long stretches; that is not a stall."""
+    from gefion.ops_check import check_features
+    c, ids, days = world
+    old = days[0] - dt.timedelta(days=400)
+    _seed_feature(c, ids[0], [old] + days)
+    chunk = c.execute(
+        "SELECT tableoid::regclass::text FROM computed_features "
+        "WHERE data_id=%s AND date=%s", (ids[0], old)).fetchone()[0]
+    assert chunk != "computed_features", "expected a hypertable chunk"
+    holder = psycopg.connect(schema.test_db_url())
+    try:
+        holder.execute(f"LOCK TABLE {chunk} IN ACCESS EXCLUSIVE MODE")
+        c.execute("SET lock_timeout = '500ms'")
+        assert check_features(c).status == "ok"
+    finally:
+        c.execute("RESET lock_timeout")
+        holder.rollback()
+        holder.close()
 
 
 def test_features_never_computed_is_not_a_pass(world):
