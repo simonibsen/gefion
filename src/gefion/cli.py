@@ -4631,7 +4631,13 @@ def _db_health_impl(db_url, migrations_dir, json_output):
                         # 1 session behind is normal intraday (last night's
                         # bars compute next chain); >1 means the pipeline
                         # stalled — the alarm the 2026-07 incident lacked.
-                        if sessions_behind > 1:
+                        if sessions_behind is None:
+                            warnings.append(
+                                f"no recent feature values for "
+                                f"{fresh['reference_symbol']} (bars "
+                                f"{fresh['bars_latest']}) — run `gefion "
+                                f"feat-compute --all-features --incremental`")
+                        elif sessions_behind > 1:
                             warnings.append(
                                 f"feature store lags price bars by "
                                 f"{sessions_behind} sessions (stalest: "
